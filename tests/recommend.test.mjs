@@ -35,3 +35,27 @@ test('keeps the configured primary when it has no current budget meter', () => {
   assert.equal(result.primaryHeadroom, null);
   assert.equal(result.reason, 'primary_budget_unknown');
 });
+
+test('uses the tightest Nous window for headroom', () => {
+  const route = { primaryProvider: 'nous', backupProvider: 'ollama', backupModel: 'qwen2.5-coder:7b-instruct' };
+  const snapshots = [
+    snap('nous', { dailyUsedPercent: 85, weeklyUsedPercent: 10, monthlyUsedPercent: 5 }),
+    snap('ollama', { weeklyUsedPercent: 20, sessionUsedPercent: 5 })
+  ];
+  const result = chooseBudgetRoute(route, snapshots);
+  assert.equal(result.selection, 'backup');
+  assert.equal(result.primaryHeadroom, 15);
+  assert.equal(result.backupHeadroom, 80);
+});
+
+test('supports chatgpt2 headroom routing', () => {
+  const route = { primaryProvider: 'chatgpt', backupProvider: 'chatgpt2', backupModel: 'codex-2' };
+  const snapshots = [
+    snap('chatgpt', { fiveHourRemainingPercent: 10, weeklyRemainingPercent: 80 }),
+    snap('chatgpt2', { fiveHourRemainingPercent: 75, weeklyRemainingPercent: 60 })
+  ];
+  const result = chooseBudgetRoute(route, snapshots);
+  assert.equal(result.selection, 'backup');
+  assert.equal(result.primaryHeadroom, 10);
+  assert.equal(result.backupHeadroom, 60);
+});

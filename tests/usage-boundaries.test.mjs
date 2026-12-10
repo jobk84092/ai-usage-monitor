@@ -18,3 +18,13 @@ test('Ollama does not assign the session meter to weekly usage', () => {
   assert.equal(metrics.weeklyUsedPercent, null);
   assert.equal(metrics.sessionUsedPercent, 10);
 });
+
+test('Nous does not borrow This week into Today when Today is missing', () => {
+  const { metrics, resets } = parseUsage('nous', 'Hermes Plus\nThis week\n12% used\nResets in 3d\nThis month\n4% used\nTop-up credits\n$1.50');
+  assert.equal(metrics.dailyUsedPercent, null);
+  assert.equal(metrics.weeklyUsedPercent, 12);
+  assert.equal(metrics.monthlyUsedPercent, 4);
+  assert.equal(metrics.topupCredits, 1.5);
+  assert.equal(resets.daily, null);
+  assert.equal(resets.weekly, '3d');
+});

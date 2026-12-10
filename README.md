@@ -1,6 +1,6 @@
 # AI Usage Monitor
 
-A browser extension that shows the usage meters on your signed-in Cursor, ChatGPT, and Ollama accounts. It keeps a history of readings in your browser and shows when a check actually ran. No build step is required to load it.
+A browser extension that shows the usage meters on your signed-in Cursor, ChatGPT, Nous Hermes, Ollama, Antigravity, and Fikra accounts. It keeps a history of readings in your browser and shows when a check actually ran. No build step is required to load it.
 
 ## Install or update
 
@@ -11,17 +11,20 @@ A browser extension that shows the usage meters on your signed-in Cursor, ChatGP
 ## How checks work
 
 - Sign in to the providers in the profile running the extension. Click **Sync now** to confirm it can read the meters.
-- Each check opens fresh, inactive tabs for the three usage pages and closes them when done. You do not need to leave the dashboard or provider pages open. Existing tabs are not reloaded or closed. If you select a temporary tab, it is left open for you.
+- Each check opens fresh, inactive tabs for the four usage pages and closes them when done. You do not need to leave the dashboard or provider pages open. Existing tabs are not reloaded or closed. If you select a temporary tab, it is left open for you.
 - Hourly checks need an open regular browser window and a device that is awake. Alarms can run late, and they will not wake a sleeping machine. The extension checks that the alarm exists when its background worker starts and can catch up when the browser starts or becomes active again. See [Chrome's alarms documentation](https://developer.chrome.com/docs/extensions/reference/api/alarms#concepts_and_usage).
 - If ChatGPT Usage loads a blank document, the extension retries its own temporary tab once. It does not reload your tabs or retry sign-in or security checks. If the background worker stops mid-check, it can resume on the next wake without reloading the extension.
-- The toolbar shows `!` when the last check did not return all three readings. **Sync activity** separates the last check, the last completed hourly check, and export status. A check can run on time even if one provider needs attention.
+- The toolbar shows `!` when the last check did not return all four readings. **Sync activity** separates the last check, the last completed hourly check, and export status. A check can run on time even if one provider needs attention.
 - If a session expires or a provider shows a security check, choose **Open** on its card and complete the normal sign-in flow yourself. Then click **Sync now**. If a page changes or stops rendering its meters in the background, the extension keeps the previous reading and labels it as such. It does not substitute zero. Model route suggestions ignore readings after a failed check or when they are more than two hours old.
 
 | Provider | Readings |
 | --- | --- |
 | Cursor | Plan, Cursor/Other model usage, weekly usage, and on-demand spend |
 | ChatGPT | 5-hour and weekly limits that cover Codex, Work, Workspace Agents, and ChatGPT for Excel. These are not ordinary chat or OpenAI API usage. |
+| Nous Hermes | Portal day / week / month windows and top-up credits (Hermes Agent / Portal billing page) |
 | Ollama | Cloud plan credits and weekly/session usage |
+| Antigravity | Gemini + Claude/GPT 5h and weekly remaining via local `agy usage` (direct API) |
+| Fikra API | Prepaid wallet balance via `FIKRA_API_KEY` (direct API; for Hermes cron) |
 
 The services count different things. Monthly history is a series of snapshots, not an exact token total across subscriptions. Model route suggestions compare available headroom, not model quality.
 
@@ -48,6 +51,6 @@ python -m playwright install chromium
 python tests/chrome-sync-smoke.py
 ```
 
-The smoke test loads the actual MV3 worker in a fresh Chromium profile with three synthetic provider pages and an isolated relay. It checks that the alarm repeats hourly, accelerates its first firing in the test, closes the dashboard, and verifies storage and tab cleanup after that native alarm runs. It does not test live provider sessions or send data to the real relay.
+The smoke test loads the actual MV3 worker in a fresh Chromium profile with synthetic provider pages and an isolated relay. It checks that the alarm repeats hourly, accelerates its first firing in the test, closes the dashboard, and verifies storage and tab cleanup after that native alarm runs. It does not test live provider sessions or send data to the real relay.
 
 See [design references and the roadmap](docs/roadmap.md) for the related open-source projects and what to build next.

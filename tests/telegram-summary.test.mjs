@@ -11,6 +11,8 @@ test('formats a tidy multi-provider Telegram digest', () => {
     sourceStatus: {
       cursor: { status: 'ok' },
       chatgpt: { status: 'ok' },
+      chatgpt2: { status: 'ok' },
+      nous: { status: 'ok' },
       ollama: { status: 'auth_required' }
     },
     latest: {
@@ -28,8 +30,23 @@ test('formats a tidy multi-provider Telegram digest', () => {
       },
       chatgpt: {
         provider: 'chatgpt',
+        account: 'Personal',
+        plan: 'Team',
         capturedAt: '2026-11-25T13:00:00.000Z',
         metrics: { fiveHourRemainingPercent: 60, weeklyRemainingPercent: 80 }
+      },
+      chatgpt2: {
+        provider: 'chatgpt2',
+        account: 'Work',
+        plan: 'Team',
+        capturedAt: '2026-11-25T13:00:00.000Z',
+        metrics: { fiveHourRemainingPercent: 50, weeklyRemainingPercent: 70 }
+      },
+      nous: {
+        provider: 'nous',
+        plan: 'Hermes Plus',
+        capturedAt: '2026-11-25T13:00:00.000Z',
+        metrics: { dailyUsedPercent: 3, weeklyUsedPercent: 1, monthlyUsedPercent: 1, topupCredits: 0 }
       }
     }
   });
@@ -37,12 +54,18 @@ test('formats a tidy multi-provider Telegram digest', () => {
   assert.match(text, /^AI usage · /);
   assert.match(text, /Cursor · Pro/);
   assert.match(text, /models 42\.5% used/);
-  assert.match(text, /ChatGPT tools/);
+  assert.match(text, /ChatGPT tools #1 · Personal · Team/);
   assert.match(text, /5h 60% left/);
+  assert.match(text, /ChatGPT tools #2 · Work · Team/);
+  assert.match(text, /5h 50% left/);
+  assert.match(text, /Nous Hermes · Hermes Plus/);
+  assert.match(text, /today 3% used/);
   assert.match(text, /Ollama/);
   assert.match(text, /sign-in needed/);
   assert.match(text, /Sync · hourly/);
   assert.match(text, /hp/);
+  assert.ok(text.indexOf('ChatGPT tools #2') < text.indexOf('Nous Hermes'));
+  assert.ok(text.indexOf('Nous Hermes') < text.indexOf('Ollama'));
 });
 
 test('buildExportPayload keeps only the newest snapshot per provider', () => {

@@ -1,13 +1,16 @@
 {
   "manifest_version": 3,
   "name": "AI Usage Monitor",
-  "version": "1.4.2",
-  "description": "Locally tracks usage meters from your signed-in Cursor, ChatGPT, and Ollama dashboards.",
+  "version": "1.7.0",
+  "description": "Locally tracks usage meters across Cursor, ChatGPT, Nous, Ollama, Antigravity, and Fikra.",
   "permissions": ["alarms", "storage", "tabs", "scripting", "idle"],
   "host_permissions": [
     "https://cursor.com/*",
     "https://chatgpt.com/*",
+    "https://portal.nousresearch.com/*",
     "https://ollama.com/*",
+    "https://antigravity.google/*",
+    "https://fikraapi.co.ke/*",
     "http://127.0.0.1:8792/*"
   ],
   "background": {

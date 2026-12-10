@@ -11,7 +11,7 @@ window.chrome={
     if(message.type==='get-data') return {...mock};
     if(message.type==='sync-now'){
       const at=new Date().toISOString();
-      const results=[{source:'cursor',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'},{source:'chatgpt',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'},{source:'ollama',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'}];
+      const results=[{source:'cursor',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'},{source:'chatgpt',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'},{source:'nous',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'},{source:'ollama',status:'auth_required',message:'Sign in to this service in your browser, then run Sync again.'}];
       mock.lastSyncAt=at;mock.sourceStatus=Object.fromEntries(results.map(item=>[item.source,{status:item.status,attemptedAt:at,message:item.message||'',lastSuccessAt:null}]));
       return {completedAt:at,results};
     }

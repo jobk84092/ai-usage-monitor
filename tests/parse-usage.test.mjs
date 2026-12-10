@@ -20,6 +20,15 @@ test('parses ChatGPT remaining allowances and reset countdowns', () => {
   });
 });
 
+test('parses Nous Hermes portal windows and top-up credits', () => {
+  const text = `Nous balance\nHermes Plus\nToday       [|         ]  3% used  ·  resets in 23h\nThis week   [|         ]  1% used  ·  resets in 6d 23h\nThis month  [|         ]  <1% used  ·  resets in 29d 23h\nTop-up credits: $0.00\nRenews: Dec 30, 2026`;
+  assert.deepEqual(parseUsage('nous', text), {
+    provider: 'nous', status: 'ok', plan: 'Hermes Plus', period: null,
+    metrics: { dailyUsedPercent: 3, weeklyUsedPercent: 1, monthlyUsedPercent: 1, topupCredits: 0 },
+    resets: { daily: '23h', weekly: '6d 23h', monthly: '29d 23h', renews: 'Dec 30, 2026' }
+  });
+});
+
 test('parses Ollama cloud plan credits and weekly/session limits', () => {
   const text = `Dashboard\nUsage\nKeys\nBilling\nProfile\nModels\nGood morning, user\nPro\nUsage credits\n$7.25\nWeekly usage\n37.2% used\nResets in 4 days\nSession usage\n18.6% used\nResets in 7 hours`;
   assert.deepEqual(parseUsage('ollama', text), {
@@ -54,6 +63,7 @@ test('parses ChatGPT usage labels from a representative page', () => {
 test('flags sign-in and security challenge pages instead of recording zero usage', () => {
   assert.equal(parseUsage('cursor', 'Sign in\nEmail\nContinue').status, 'auth_required');
   assert.equal(parseUsage('chatgpt', 'Login to continue').status, 'auth_required');
+  assert.equal(parseUsage('nous', 'Member Sign in\nContinue with email').status, 'auth_required');
   assert.equal(parseUsage('ollama', 'Attention Required!\nCloudflare verification').status, 'blocked');
 });
 

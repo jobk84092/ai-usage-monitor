@@ -22,6 +22,7 @@ ALARM = 'ai-usage-hourly-sync'
 PAGES = {
     '/dashboard/spending': 'CURRENT PLAN\nPro\nCursor Models\n{value}% used',
     '/settings/usage': 'Usage\n5-hour limit\n{value}% left\nWeekly limit\n89% left',
+    '/manage-subscription': 'Hermes Plus\nToday\n{value}% used\nThis week\n1% used\nThis month\n1% used\nTop-up credits\n$0.00',
     '/dashboard': 'Usage credits\n$10\nWeekly usage\n{value}% used',
 }
 fixture = {'value': 25, 'signed_in': True, 'paths': set(), 'relay_code': 200, 'chatgpt_blank_once': True, 'chatgpt_loads': 0}
@@ -71,7 +72,11 @@ def fixture_build(build, origin):
     manifest['host_permissions'] = ['http://127.0.0.1/*']
     (build / 'manifest.json').write_text(json.dumps(manifest))
     worker = build / 'chrome-extension/service-worker.js'
-    worker.write_text(re.sub(r'https://(?:cursor\.com|chatgpt\.com|ollama\.com)(?=/)', origin, worker.read_text()))
+    worker.write_text(re.sub(
+        r'https://(?:cursor\.com|chatgpt\.com|portal\.nousresearch\.com|ollama\.com)(?=/)',
+        origin,
+        worker.read_text()
+    ))
     relay = build / 'src/export-latest.mjs'
     relay.write_text(relay.read_text().replace('http://127.0.0.1:8792', origin))
 
@@ -104,7 +109,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), FixtureServer) as server, TemporaryDi
             return page.evaluate('async urls => (await chrome.tabs.query({})).filter(t => urls.includes(t.url)).map(t => t.url)', [origin + path for path in PAGES])
 
         initial = wait_for_state(lambda s: s.get('lastSyncAt') and not s.get('syncing'))
-        assert len(initial['snapshots']) == 3, initial
+        assert len(initial['snapshots']) == 4, initial
         assert fixture['paths'] == set(PAGES), fixture
         assert provider_tabs() == [], 'Initial check left provider tabs open'
         alarm = page.evaluate('name => chrome.alarms.get(name)', ALARM)
@@ -134,12 +139,12 @@ with ThreadingHTTPServer(('127.0.0.1', 0), FixtureServer) as server, TemporaryDi
         assert 'Local relay unavailable' in page.locator('#deliveryStatus').inner_text()
         print('Relay failure kept readings local and did not fall back to a browser download.', flush=True)
         assert updated['sourceStatus']['chatgpt']['status'] == 'auth_required', updated
-        assert len(updated['snapshots']) == 5, updated
-        assert updated['snapshots'][-2]['metrics']['cursorModelsUsedPercent'] == 47, updated
-        assert updated['recentChecks'][0]['readings'] == 2
+        assert len(updated['snapshots']) == 7, updated
+        assert updated['snapshots'][-3]['metrics']['cursorModelsUsedPercent'] == 47, updated
+        assert updated['recentChecks'][0]['readings'] == 3
         assert provider_tabs() == [origin + '/dashboard/spending']
         assert '25% used' in existing.locator('pre').inner_text(), 'User tab was reloaded or navigated'
-        assert '2/3 fresh readings' in page.locator('#syncStatus').inner_text()
+        assert '3/4 fresh readings' in page.locator('#syncStatus').inner_text()
         print('Native alarm ran with dashboard closed, read fresh data, kept the last ChatGPT reading, and left the user tab alone.', flush=True)
 
         with page.expect_download() as pending_download:

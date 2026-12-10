@@ -11,13 +11,31 @@ export function headroomForSnapshot(snapshot) {
     const used = [m.cursorModelsUsedPercent, m.otherModelsUsedPercent, m.weeklyUsedPercent].filter(Number.isFinite);
     return used.length ? Math.max(0, 100 - Math.max(...used)) : null;
   }
-  if (snapshot.provider === 'chatgpt') {
+  if (snapshot.provider === 'chatgpt' || snapshot.provider === 'chatgpt2') {
     const remaining = [m.fiveHourRemainingPercent, m.weeklyRemainingPercent].filter(Number.isFinite);
     return remaining.length ? Math.max(0, Math.min(...remaining)) : null;
+  }
+  if (snapshot.provider === 'nous') {
+    const used = [m.dailyUsedPercent, m.weeklyUsedPercent, m.monthlyUsedPercent].filter(Number.isFinite);
+    return used.length ? Math.max(0, 100 - Math.max(...used)) : null;
   }
   if (snapshot.provider === 'ollama') {
     const used = [m.weeklyUsedPercent, m.sessionUsedPercent].filter(Number.isFinite);
     return used.length ? Math.max(0, 100 - Math.max(...used)) : null;
+  }
+  if (snapshot.provider === 'antigravity') {
+    const remaining = [
+      m.geminiFiveHourRemainingPercent,
+      m.geminiWeeklyRemainingPercent,
+      m.claudeFiveHourRemainingPercent,
+      m.claudeWeeklyRemainingPercent
+    ].filter(Number.isFinite);
+    return remaining.length ? Math.max(0, Math.min(...remaining)) : null;
+  }
+  if (snapshot.provider === 'fikra') {
+    if (m.exhausted === true) return 0;
+    if (Number.isFinite(m.walletUsd)) return Math.max(0, Math.min(100, Number(m.walletUsd) * 10));
+    return null;
   }
   return null;
 }

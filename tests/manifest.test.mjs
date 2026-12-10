@@ -29,12 +29,17 @@ test('neither extension requests the background downloads permission', () => {
   }
 });
 
-test('host access stays limited to the three monitored usage dashboards plus local Telegram relay', () => {
+test('host access stays limited to the monitored usage dashboards plus local Telegram relay', () => {
   assert.deepEqual(manifest.host_permissions, [
     'https://cursor.com/*',
     'https://chatgpt.com/*',
+    'https://portal.nousresearch.com/*',
     'https://ollama.com/*',
+    'https://antigravity.google/*',
+    'https://fikraapi.co.ke/*',
     'http://127.0.0.1:8792/*'
   ]);
+  assert.deepEqual(firefoxManifest.host_permissions, manifest.host_permissions);
   assert.doesNotMatch(manifest.description, /OpenAI API/i);
+  assert.match(manifest.description, /Nous/);
 });

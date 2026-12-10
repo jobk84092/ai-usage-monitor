@@ -1,5 +1,8 @@
-// Deliver the latest snapshot to the optional local Telegram relay.
-export const DEFAULT_RELAY_URL = 'http://127.0.0.1:8792/export';
+// Deliver and retrieve snapshots via the optional local relay daemon.
+export const DEFAULT_RELAY_BASE = 'http://127.0.0.1:8792';
+export const DEFAULT_RELAY_URL = `${DEFAULT_RELAY_BASE}/export`;
+export const DEFAULT_RELAY_COLLECT_URL = `${DEFAULT_RELAY_BASE}/collect`;
+export const DEFAULT_RELAY_LATEST_URL = `${DEFAULT_RELAY_BASE}/latest`;
 
 export async function postToLocalRelay(url, payload, fetchImpl = globalThis.fetch) {
   if (!fetchImpl) return { ok: false, reason: 'no_fetch' };
@@ -16,6 +19,52 @@ export async function postToLocalRelay(url, payload, fetchImpl = globalThis.fetc
     return { ok: true, reason: 'relay' };
   } catch (error) {
     return { ok: false, reason: String(error?.message || error) };
+  }
+}
+
+export async function collectFromLocalRelay({
+  relayUrl = DEFAULT_RELAY_COLLECT_URL,
+  force = false,
+  trigger = 'extension',
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (!fetchImpl) return null;
+  try {
+    const response = await fetchImpl(relayUrl, {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(18000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: Boolean(force), trigger })
+    });
+    if (!response?.ok || typeof response.json !== 'function') return null;
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== 'object' || !data.results || typeof data.results !== 'object') return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchRelayLatest({
+  relayUrl = DEFAULT_RELAY_LATEST_URL,
+  fetchImpl = globalThis.fetch
+} = {}) {
+  if (!fetchImpl) return null;
+  try {
+    const response = await fetchImpl(relayUrl, {
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!response?.ok || typeof response.json !== 'function') return null;
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== 'object' || !data.latest) return null;
+    return data;
+  } catch {
+    return null;
   }
 }
 

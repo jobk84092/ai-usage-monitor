@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
 const event = () => ({ addListener() {} });
-const fixtureText = { 'cursor.com': 'Cursor Models\n33% used', 'chatgpt.com': '5-hour limit\n75% left', 'ollama.com': 'Weekly usage\n25% used' };
+const fixtureText = {
+  'cursor.com': 'Cursor Models\n33% used',
+  'chatgpt.com': '5-hour limit\n75% left',
+  'portal.nousresearch.com': 'Hermes Plus\nToday\n3% used\nThis week\n1% used\nThis month\n1% used\nTop-up credits\n$0.00',
+  'ollama.com': 'Weekly usage\n25% used'
+};
 
-async function bootWorker(t, overrides = {}) {
+async function bootWorker(t, overrides = {}, { fetchImpl } = {}) {
   const state = { syncing: true, syncStartedAt: new Date().toISOString(), lastSyncAt: new Date().toISOString(), ...overrides };
   const tabs = new Map();
   let collections = 0;
-  t.mock.method(globalThis, 'fetch', async () => ({ ok: true }));
+  t.mock.method(globalThis, 'fetch', fetchImpl || (async () => ({ ok: true })));
   globalThis.chrome = {
     storage: { local: {
       get: async keys => Object.fromEntries([keys].flat().filter(key => key in state).map(key => [key, state[key]])),
@@ -40,10 +45,37 @@ async function bootWorker(t, overrides = {}) {
 test('a fresh worker retries an interrupted check even when the last successful check is recent', async t => {
   const { state, collections } = await bootWorker(t);
   assert.equal(state.lastSyncTrigger, 'recovery');
-  assert.equal(collections, 3);
+  assert.equal(collections, 4);
   assert.equal(state.syncing, false);
   assert.ok(state.lastRecoveryAt);
   assert.equal(state.lastExportResult.ok, true);
+});
+
+test('direct relay results avoid opening browser tabs for API-backed providers', async t => {
+  const capturedAt = new Date().toISOString();
+  const { state, collections } = await bootWorker(t, {}, {
+    fetchImpl: async url => {
+      if (String(url).endsWith('/collect')) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            results: {
+              cursor: { source: 'cursor', status: 'ok', via: 'direct_api', attemptedAt: capturedAt, snapshot: { provider: 'cursor', status: 'ok', capturedAt, metrics: { cursorModelsUsedPercent: 14 } } },
+              chatgpt: { source: 'chatgpt', status: 'ok', via: 'direct_api', attemptedAt: capturedAt, snapshot: { provider: 'chatgpt', status: 'ok', capturedAt, metrics: { fiveHourRemainingPercent: 84, weeklyRemainingPercent: 87 } } },
+              chatgpt2: { source: 'chatgpt2', status: 'ok', via: 'direct_api', attemptedAt: capturedAt, snapshot: { provider: 'chatgpt2', status: 'ok', capturedAt, metrics: { fiveHourRemainingPercent: 50, weeklyRemainingPercent: 63 } } },
+              nous: { source: 'nous', status: 'ok', via: 'direct_api', attemptedAt: capturedAt, snapshot: { provider: 'nous', status: 'ok', capturedAt, metrics: { dailyUsedPercent: 35.8, weeklyUsedPercent: 67.6, monthlyUsedPercent: 22.5, topupCredits: 0 } } }
+            }
+          })
+        };
+      }
+      return { ok: true };
+    }
+  });
+  assert.equal(collections, 1); // Only Ollama needed a browser tab
+  assert.equal(state.sourceStatus.chatgpt2.status, 'ok');
+  assert.equal(state.sourceStatus.nous.via, 'direct_api');
+  assert.equal(state.recentChecks[0].readings, 5);
 });
 
 test('a paused extension clears interrupted state but does not resume checking', async t => {

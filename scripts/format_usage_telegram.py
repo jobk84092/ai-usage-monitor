@@ -11,7 +11,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 EAT = ZoneInfo("Africa/Nairobi")
-LABELS = {"cursor": "Cursor", "chatgpt": "ChatGPT tools", "ollama": "Ollama"}
+LABELS = {
+    "cursor": "Cursor",
+    "chatgpt": "ChatGPT tools #1",
+    "chatgpt2": "ChatGPT tools #2",
+    "nous": "Nous Hermes",
+    "ollama": "Ollama",
+}
+PROVIDER_ORDER = ("cursor", "chatgpt", "chatgpt2", "nous", "ollama")
 
 
 def _pct(value: Any) -> str | None:
@@ -78,6 +85,17 @@ def _chatgpt_line(snap: dict) -> str:
     return " · ".join(p for p in parts if p) or "no meters"
 
 
+def _nous_line(snap: dict) -> str:
+    m = snap.get("metrics") or {}
+    parts = [
+        f"today {_pct(m.get('dailyUsedPercent'))} used" if _pct(m.get("dailyUsedPercent")) else None,
+        f"week {_pct(m.get('weeklyUsedPercent'))} used" if _pct(m.get("weeklyUsedPercent")) else None,
+        f"month {_pct(m.get('monthlyUsedPercent'))} used" if _pct(m.get("monthlyUsedPercent")) else None,
+        f"top-up {_money(m.get('topupCredits'))}" if _money(m.get("topupCredits")) else None,
+    ]
+    return " · ".join(p for p in parts if p) or "no meters"
+
+
 def _ollama_line(snap: dict) -> str:
     m = snap.get("metrics") or {}
     parts = [
@@ -91,8 +109,10 @@ def _ollama_line(snap: dict) -> str:
 def _line_for(provider: str, snap: dict) -> str:
     if provider == "cursor":
         return _cursor_line(snap)
-    if provider == "chatgpt":
+    if provider in {"chatgpt", "chatgpt2"}:
         return _chatgpt_line(snap)
+    if provider == "nous":
+        return _nous_line(snap)
     if provider == "ollama":
         return _ollama_line(snap)
     return "no meters"
@@ -119,12 +139,16 @@ def format_telegram_summary(payload: dict) -> str:
     trigger = f" · {payload['lastSyncTrigger']}" if payload.get("lastSyncTrigger") else ""
 
     lines = [f"AI usage · {when}{host}"]
-    for provider in ("cursor", "chatgpt", "ollama"):
+    for provider in PROVIDER_ORDER:
         snap = latest.get(provider)
         note = _status_note(source_status.get(provider))
-        plan = f" · {snap['plan']}" if snap and snap.get("plan") else ""
+        heading_parts = [LABELS[provider]]
+        if snap and snap.get("account"):
+            heading_parts.append(str(snap["account"]))
+        if snap and snap.get("plan"):
+            heading_parts.append(str(snap["plan"]))
         lines.append("")
-        lines.append(f"{LABELS[provider]}{plan}")
+        lines.append(" · ".join(heading_parts))
         if snap:
             lines.append(f"· {_line_for(provider, snap)}")
             if note and (source_status.get(provider) or {}).get("status") not in (None, "ok"):

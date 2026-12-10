@@ -7,13 +7,25 @@ export function isAuthRedirect(url) {
   try {
     const { hostname, pathname } = new URL(url);
     return ['authenticator.cursor.sh', 'signin.ollama.com', 'auth.openai.com', 'accounts.google.com'].includes(hostname) ||
+      (hostname === 'github.com' && /^\/(login|session|sessions)\b/i.test(pathname)) ||
+      (hostname === 'portal.nousresearch.com' && /^\/login\b/i.test(pathname)) ||
       (hostname === 'chatgpt.com' && /^\/auth\//i.test(pathname));
   } catch { return false; }
 }
 
-function readUsageText(origin, path) {
+function readUsageText(origin, path, pathPatternSource) {
   // Check again inside the tab so a navigation racing with the check cannot expose other pages.
-  if (location.origin !== origin || location.pathname.replace(/\/+$/, '') !== path) return null;
+  if (location.origin !== origin) return null;
+  const current = location.pathname.replace(/\/+$/, '') || '/';
+  if (pathPatternSource) {
+    try {
+      if (!new RegExp(pathPatternSource).test(current)) return null;
+    } catch {
+      return null;
+    }
+  } else if (current !== path) {
+    return null;
+  }
   return (document.body?.innerText || '').slice(0, 12000);
 }
 
@@ -29,8 +41,9 @@ function describeRead(status, source, text) {
 
 async function createCollectionTab(tabs, source) {
   // Explicitly target a regular window: an extension can have incognito access as well.
-  const windows = await tabs.query({ active: true, windowType: 'normal' });
-  const regular = windows.find(tab => !tab.incognito && tab.windowId !== undefined);
+  const allNormal = await tabs.query({ windowType: 'normal' });
+  const regular = allNormal.find(tab => !tab.incognito && tab.active && tab.windowId !== undefined)
+    || allNormal.find(tab => !tab.incognito && tab.windowId !== undefined);
   if (!regular) throw new Error('No regular browser window is open.');
   const tab = await tabs.create({ url: source.url, active: false, windowId: regular.windowId });
   if (tab?.id === undefined) throw new Error('The browser did not create a tab.');
@@ -58,9 +71,11 @@ export async function collectUsage(browser, source, { timeoutMs = 18000, pollMs 
       if (tab.incognito) break;
       adopted ||= Boolean(tab.active);
       if (isAuthRedirect(tab.url)) { status = 'auth_required'; break; }
-      if (tab.status === 'complete' && sameUsagePath(tab.url, source.url)) {
+      if (tab.status === 'complete' && sameUsagePath(tab.url, source.url, source.pathPattern)) {
         const results = await scripting.executeScript({
-          target: { tabId }, func: readUsageText, args: [origin, pathname.replace(/\/+$/, '')]
+          target: { tabId },
+          func: readUsageText,
+          args: [origin, pathname.replace(/\/+$/, ''), source.pathPattern ? source.pathPattern.source : null]
         }).catch(() => []);
         const result = results?.[0]?.result;
         if (typeof result === 'string') {
@@ -78,7 +93,7 @@ export async function collectUsage(browser, source, { timeoutMs = 18000, pollMs 
             if (!reloaded && !adopted && !tab.pinned && !tab.pendingUrl && Date.now() - blankSince >= blankReloadAfterMs) {
               const current = await tabs.get(tabId);
               if (!adopted && !current.active && !current.pinned && !current.pendingUrl &&
-                  current.status === 'complete' && sameUsagePath(current.url, source.url)) {
+                  current.status === 'complete' && sameUsagePath(current.url, source.url, source.pathPattern)) {
                 reloaded = true;
                 await tabs.reload(tabId, { bypassCache: true }).catch(() => {});
               }
@@ -103,7 +118,7 @@ export async function collectUsage(browser, source, { timeoutMs = 18000, pollMs 
   } finally {
     if (tabId !== undefined && !adopted) {
       const tab = await tabs.get(tabId).catch(() => null);
-      const ownedUrl = url => sameUsagePath(url, source.url) || isAuthRedirect(url);
+      const ownedUrl = url => sameUsagePath(url, source.url, source.pathPattern) || isAuthRedirect(url);
       const onCollectionPage = tab && (ownedUrl(tab.url) || ((!tab.url || tab.url === 'about:blank') && ownedUrl(tab.pendingUrl)));
       if (onCollectionPage && !adopted && !tab.active && !tab.pinned && (!tab.pendingUrl || ownedUrl(tab.pendingUrl))) {
         await tabs.remove(tabId).catch(() => {});

@@ -6,3 +6,5 @@ node_modules/
 *.zip
 npm-debug.log*
 coverage/
+__pycache__/
+*.pyc

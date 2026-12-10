@@ -1,6 +1,6 @@
 export async function openUsageTab(tabsApi, source) {
-  const candidates = await tabsApi.query({ url: `${source.url}*` });
-  const existing = selectMatchingUsageTab(candidates.filter(tab => !tab.incognito), source.url);
+  const candidates = await tabsApi.query({ url: `${new URL(source.url).origin}/*` });
+  const existing = selectMatchingUsageTab(candidates.filter(tab => !tab.incognito), source.url, source.pathPattern);
   if (existing?.id !== undefined) return tabsApi.update(existing.id, { active: true });
   return tabsApi.create({ url: source.url, active: true });
 }
@@ -9,7 +9,13 @@ function normalizedPath(pathname) {
   return pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
 }
 
-export function selectMatchingUsageTab(tabs, usageUrl) {
+function pathMatches(candidatePath, expectedPath, pathPattern) {
+  const candidate = normalizedPath(candidatePath);
+  if (pathPattern instanceof RegExp) return pathPattern.test(candidate);
+  return candidate === normalizedPath(expectedPath);
+}
+
+export function selectMatchingUsageTab(tabs, usageUrl, pathPattern) {
   let expected;
   try { expected = new URL(usageUrl); } catch { return null; }
 
@@ -17,7 +23,7 @@ export function selectMatchingUsageTab(tabs, usageUrl) {
     try {
       const candidate = new URL(tab?.url);
       return candidate.origin === expected.origin &&
-        normalizedPath(candidate.pathname) === normalizedPath(expected.pathname);
+        pathMatches(candidate.pathname, expected.pathname, pathPattern);
     } catch { return false; }
   });
 
@@ -28,12 +34,12 @@ export function selectMatchingUsageTab(tabs, usageUrl) {
   return matches[0] || null;
 }
 
-export function sameUsagePath(candidateUrl, usageUrl) {
+export function sameUsagePath(candidateUrl, usageUrl, pathPattern) {
   try {
     const candidate = new URL(candidateUrl);
     const expected = new URL(usageUrl);
     return candidate.origin === expected.origin &&
-      normalizedPath(candidate.pathname) === normalizedPath(expected.pathname);
+      pathMatches(candidate.pathname, expected.pathname, pathPattern);
   } catch {
     return false;
   }
