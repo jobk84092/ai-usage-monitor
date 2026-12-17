@@ -12,7 +12,7 @@ try {
 const IS_EXTENSION = Boolean(browser);
 const RELAY_BASE = IS_EXTENSION ? DEFAULT_RELAY_BASE : '';
 
-const SOURCES = [
+const ALL_SOURCES = [
   { id: 'cursor', name: 'Cursor', blurb: 'Plan and model-use limits', color: '#586c7c', url: 'https://cursor.com/dashboard/spending' },
   { id: 'chatgpt', name: 'ChatGPT #1', blurb: 'Primary Codex / Work / Agents limits', color: '#25644a', url: 'https://chatgpt.com/settings/usage' },
   { id: 'chatgpt2', name: 'ChatGPT #2', blurb: 'Second Codex / Work / Agents limits', color: '#1b7a5d', directOnly: true, url: 'https://chatgpt.com/settings/usage', fixCommand: 'codex login' },
@@ -21,7 +21,13 @@ const SOURCES = [
   { id: 'antigravity', name: 'Antigravity', blurb: 'Google AI Pro Gemini + Claude quotas via agy', color: '#0b57d0', directOnly: true, url: 'https://antigravity.google/', fixCommand: 'agy models' },
   { id: 'fikra', name: 'Fikra API', blurb: 'Wallet balance + 90-day API usage totals', color: '#b54708', directOnly: true, url: 'https://fikraapi.co.ke/account' }
 ];
-const ACTIVE_SOURCE_IDS = new Set(SOURCES.map(source => source.id));
+let SOURCES = ALL_SOURCES.filter(source => source.id !== 'ollama');
+const ACTIVE_SOURCE_IDS = new Set(ALL_SOURCES.map(source => source.id));
+function applySettings(settings) {
+  const enabled = settings?.ollamaCloudEnabled === true;
+  SOURCES = ALL_SOURCES.filter(source => source.id !== 'ollama' || enabled);
+  $('ollamaCloudEnabled').checked = enabled;
+}
 const $ = id => document.getElementById(id);
 let dataCache = { snapshots: [], sourceStatus: {}, modelRoutes: [], autoSync: true, upload: null, hosts: {} };
 let toastTimer;
@@ -434,6 +440,9 @@ function mergeRelayData(base, relay) {
 }
 
 async function loadData({repair=false}={}) {
+  const settings = await fetchJson('/settings');
+  const stored = IS_EXTENSION ? await browser.storage.local.get('ollamaCloudEnabled') : {};
+  applySettings(settings || stored);
   if (!IS_EXTENSION) {
     const [relay, hist, routesRes] = await Promise.all([
       fetchJson('/latest'),
@@ -503,6 +512,14 @@ $('syncButton').addEventListener('click',async()=>{
   await loadData();
   const okCount = SOURCES.filter(({id}) => readingIsCurrent(latestFor(id), dataCache.sourceStatus[id])).length;
   toast(errMsg || `${okCount}/${SOURCES.length} accounts up to date${dataCache.upload?.ok ? ' · uploaded to Contabo' : ''}.`);
+});
+
+$('ollamaCloudEnabled').addEventListener('change', async event => {
+  const enabled = event.target.checked;
+  const saved = await fetchJson('/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ollamaCloudEnabled: enabled }) });
+  if (IS_EXTENSION) await send({ type: 'set-ollama-cloud', enabled });
+  if (!saved && !IS_EXTENSION) { toast('Could not save Ollama Cloud setting.'); await loadData(); return; }
+  await loadData();
 });
 
 $('autoSync').addEventListener('change',async event=>{

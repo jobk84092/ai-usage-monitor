@@ -5,6 +5,7 @@ import { exportLatestSnapshot, postToLocalRelay } from '../src/export-latest.mjs
 
 test('formats a tidy multi-provider Telegram digest', () => {
   const text = formatTelegramSummary({
+    ollamaCloudEnabled: true,
     lastSyncAt: '2026-11-25T13:00:00.000Z',
     lastSyncTrigger: 'hourly',
     host: 'hp',
@@ -152,4 +153,9 @@ test('exports to the local relay when it is available', async () => {
 test('the relay helper reports failure without throwing', async () => {
   assert.deepEqual(await postToLocalRelay('http://127.0.0.1:9/export', {}, null), { ok: false, reason: 'no_fetch' });
   assert.deepEqual(await exportLatestSnapshot({ payload: {}, fetchImpl: async () => { throw new Error('offline'); } }), { ok: false, reason: 'offline' });
+});
+
+test('paused Ollama Cloud does not clutter Telegram with stale auth alerts', () => {
+  assert.doesNotMatch(formatTelegramSummary({ sourceStatus: { ollama: { status: 'auth_required' } } }), /Ollama|sign-in needed/);
+  assert.match(formatTelegramSummary({ ollamaCloudEnabled: true }), /Ollama/);
 });

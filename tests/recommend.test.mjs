@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseBudgetRoute } from '../src/recommend.mjs';
+import { chooseBudgetRoute, headroomForSnapshot } from '../src/recommend.mjs';
 
 const snap = (provider, metrics, capturedAt='2026-11-24T10:00:00.000Z') => ({ provider, status:'ok', metrics, capturedAt });
 
@@ -70,4 +70,15 @@ test('does not invent percentage headroom from a Fikra dollar balance', () => {
   assert.equal(result.selection, 'primary');
   assert.equal(result.primaryHeadroom, null);
   assert.equal(result.reason, 'primary_budget_unknown');
+});
+
+ test('Cursor Other route uses its own bucket and shared weekly cap', () => {
+  const snapshot = { provider: 'cursor', status: 'ok', metrics: { cursorModelsUsedPercent: 85, otherModelsUsedPercent: 16.1 } };
+  assert.equal(headroomForSnapshot(snapshot, 'other'), 83.9);
+  assert.equal(headroomForSnapshot({ ...snapshot, metrics: { ...snapshot.metrics, weeklyUsedPercent: 95 } }, 'other'), 5);
+});
+
+test('balanced coding routes select the seat with highest measured headroom', () => {
+  const route = { primaryProvider: 'chatgpt', backupProvider: 'chatgpt2', backupModel: 'gpt-6.1-sol', preferHighestHeadroom: true };
+  assert.equal(chooseBudgetRoute(route, [snap('chatgpt', {fiveHourRemainingPercent: 70}), snap('chatgpt2', {fiveHourRemainingPercent: 90})]).selection, 'backup');
 });

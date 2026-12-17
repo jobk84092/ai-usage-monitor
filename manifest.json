@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Usage Monitor",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Locally tracks usage meters across Cursor, ChatGPT, Nous, Ollama, Antigravity, and Fikra.",
   "minimum_chrome_version": "148",
   "permissions": ["alarms", "storage", "tabs", "scripting", "idle"],

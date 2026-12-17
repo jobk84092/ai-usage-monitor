@@ -49,6 +49,7 @@ MAX_HISTORY_SNAPSHOTS = 600
 STATE_NAME = "relay-state.json"
 HISTORY_NAME = "history.json"
 ROUTES_NAME = "routes.json"
+SETTINGS_NAME = "settings.json"
 CONTABO_HOSTS = ("contabo", "contabo-public")
 CONTABO_REMOTE_PATH = "/opt/agent-office/data/ai-usage/latest.json"
 
@@ -615,6 +616,7 @@ def _run_background_delivery(latest_path: Path, payload: dict[str, Any], do_noti
     if do_notify:
         try:
             fresh = _load_json(latest_path) or payload
+            fresh["ollamaCloudEnabled"] = _load_json(latest_path.parent / SETTINGS_NAME).get("ollamaCloudEnabled") is True
             message = format_message(fresh)
             notify_telegram(message)
         except Exception as exc:
@@ -656,6 +658,7 @@ def handle_payload(
         publish_to_contabo(latest)
         if do_notify:
             fresh = _load_json(latest) or merged
+            fresh["ollamaCloudEnabled"] = _load_json(latest.parent / SETTINGS_NAME).get("ollamaCloudEnabled") is True
             message = format_message(fresh)
             notify_telegram(message)
 
@@ -854,6 +857,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True, "snapshots": _load_json_list(self.data_dir / HISTORY_NAME)})
             return
 
+        if route == "/settings":
+            self._send(200, {"ollamaCloudEnabled": _load_json(self.data_dir / SETTINGS_NAME).get("ollamaCloudEnabled") is True})
+            return
+
         if route == "/routes":
             self._send(200, {"ok": True, "routes": _load_json_list(self.data_dir / ROUTES_NAME)})
             return
@@ -879,6 +886,16 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8") or "{}")
         except json.JSONDecodeError:
             self._send(400, {"ok": False, "error": "invalid json"})
+            return
+
+        if route == "/settings":
+            if not isinstance(payload, dict) or not isinstance(payload.get("ollamaCloudEnabled"), bool):
+                self._send(400, {"ok": False, "error": "ollamaCloudEnabled must be a boolean"})
+                return
+            settings = {"ollamaCloudEnabled": payload["ollamaCloudEnabled"]}
+            with _DATA_LOCK:
+                _save_json(self.data_dir / SETTINGS_NAME, settings)
+            self._send(200, {"ok": True, **settings})
             return
 
         if route == "/routes":

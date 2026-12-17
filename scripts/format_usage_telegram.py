@@ -210,6 +210,8 @@ def format_telegram_summary(payload: dict) -> str:
 
     lines = [f"AI usage · {when}{host}"]
     for provider in PROVIDER_ORDER:
+        if provider == "ollama" and payload.get("ollamaCloudEnabled") is not True:
+            continue
         snap = latest.get(provider)
         note = _status_note(source_status.get(provider))
         heading_parts = [LABELS[provider]]

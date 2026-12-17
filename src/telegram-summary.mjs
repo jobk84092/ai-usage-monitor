@@ -161,6 +161,7 @@ export function formatTelegramSummary(payload = {}) {
 
   const lines = [`AI usage · ${when}${host}`];
   for (const id of PROVIDER_ORDER) {
+    if (id === 'ollama' && payload.ollamaCloudEnabled !== true) continue;
     const snap = latest[id];
     const note = statusNote(sourceStatus[id]);
     const heading = [LABELS[id], snap?.account, snap?.plan].filter(Boolean).join(' · ');
@@ -181,10 +182,12 @@ export function buildExportPayload({
   lastSyncAt = null,
   lastSyncTrigger = '',
   host = '',
+  ollamaCloudEnabled = false,
   exportedAt = new Date().toISOString()
 } = {}) {
   return {
     schema: 'ai-usage-monitor/v1',
+    ollamaCloudEnabled,
     exportedAt,
     host,
     lastSyncAt,

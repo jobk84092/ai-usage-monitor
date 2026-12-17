@@ -121,16 +121,20 @@ async function collectSource(source, directResults, directLatest, directStatus, 
 }
 
 async function performSync(trigger) {
-  const current = await local.get(['snapshots', 'sourceStatus', 'recentChecks', 'exportHost']);
+  const current = await local.get(['snapshots', 'sourceStatus', 'recentChecks', 'exportHost', 'ollamaCloudEnabled']);
   const direct = await collectFromLocalRelay({ force: trigger === 'manual', trigger });
   const directResults = direct?.results || {};
   const directLatest = direct?.latest || {};
   const directStatus = direct?.sourceStatus || {};
-  const needsBrowser = SOURCES.some(
+  let relaySettings = {};
+  try { relaySettings = await (await fetch('http://127.0.0.1:8792/settings')).json(); } catch {}
+  const ollamaCloudEnabled = typeof relaySettings.ollamaCloudEnabled === 'boolean' ? relaySettings.ollamaCloudEnabled : current.ollamaCloudEnabled === true;
+  const sources = SOURCES.filter(source => source.id !== 'ollama' || ollamaCloudEnabled);
+  const needsBrowser = sources.some(
     source => !source.directOnly && directResults[source.id]?.status !== 'ok' && !isFreshPeerReading(directLatest[source.id], directStatus[source.id])
   );
   const windowAvailable = needsBrowser ? await hasRegularWindow() : false;
-  const results = await Promise.all(SOURCES.map(source => collectSource(source, directResults, directLatest, directStatus, windowAvailable)));
+  const results = await Promise.all(sources.map(source => collectSource(source, directResults, directLatest, directStatus, windowAvailable)));
   const snapshots = Array.isArray(current.snapshots) ? current.snapshots.slice() : [];
   const sourceStatus = {};
   for (const result of results) {
@@ -155,6 +159,7 @@ async function performSync(trigger) {
   const recentChecks = [check, ...(Array.isArray(current.recentChecks) ? current.recentChecks : [])].slice(0, 12);
   const exportPayload = buildExportPayload({
     snapshots: recent,
+    ollamaCloudEnabled,
     sourceStatus,
     lastSyncAt: completedAt,
     lastSyncTrigger: trigger,
@@ -168,9 +173,9 @@ async function performSync(trigger) {
   });
   // The toolbar warns about a failed check without showing private usage numbers.
   void Promise.all([
-    browser.action.setBadgeText({ text: check.readings === SOURCES.length ? '' : '!' }),
+    browser.action.setBadgeText({ text: check.readings === sources.length ? '' : '!' }),
     browser.action.setBadgeBackgroundColor({ color: '#93631f' }),
-    browser.action.setTitle({ title: `AI Usage Monitor: ${check.readings}/${SOURCES.length} fresh readings` })
+    browser.action.setTitle({ title: `AI Usage Monitor: ${check.readings}/${sources.length} fresh readings` })
   ]).catch(() => {});
   await exportLatestSnapshot({ payload: exportPayload })
     .catch(error => ({ ok: false, reason: errorMessage(error) }))
@@ -314,7 +319,7 @@ async function handleMessage(message) {
   switch (message.type) {
     case 'get-data': {
       if (message.repair === true) void catchUp('recovery').catch(() => {});
-      let data = await local.get(['snapshots', 'sourceStatus', 'lastSyncAt', 'lastSyncTrigger', 'lastAlarmAt', 'lastHourlyCheck', 'recentChecks', 'syncing', 'autoSync', 'modelRoutes', 'syncError', 'schedulerError', 'lastExportResult']);
+      let data = await local.get(['snapshots', 'sourceStatus', 'lastSyncAt', 'lastSyncTrigger', 'lastAlarmAt', 'lastHourlyCheck', 'recentChecks', 'syncing', 'autoSync', 'ollamaCloudEnabled', 'modelRoutes', 'syncError', 'schedulerError', 'lastExportResult']);
       if (message.hydrate !== false) data = await hydrateFromRelay(data);
       const hourlyAlarm = await browser.alarms.get(ALARM_NAME);
       return { ...data, syncing: Boolean(syncPromise && data.syncing), hourlyAlarm };
@@ -332,6 +337,9 @@ async function handleMessage(message) {
       await openUsageTab(browser.tabs, source);
       return { ok: true };
     }
+    case 'set-ollama-cloud':
+      await local.set({ ollamaCloudEnabled: message.enabled === true });
+      return { ok: true };
     case 'save-model-routes':
       await local.set({ modelRoutes: Array.isArray(message.routes) ? message.routes : [] });
       return { ok: true };

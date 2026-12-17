@@ -999,7 +999,7 @@ def _parse_agy_usage_text(text: str, *, captured_at: str | None = None) -> dict[
 
 def collect_antigravity(timeout: float = 20.0) -> dict[str, Any] | None:
     """Read Google Antigravity / Gemini Pro quotas via the official `agy usage` CLI."""
-    agy = shutil.which("agy") or "/opt/homebrew/bin/agy"
+    agy = shutil.which("agy") or str(Path.home() / ".local/bin/agy")
     if not Path(agy).is_file():
         return None
     attempted_at = _iso_now()

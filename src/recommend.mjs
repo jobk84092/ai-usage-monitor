@@ -4,10 +4,15 @@ function latestSnapshot(snapshots, provider) {
     .sort((a, b) => Date.parse(b.capturedAt || 0) - Date.parse(a.capturedAt || 0))[0] || null;
 }
 
-export function headroomForSnapshot(snapshot) {
+export function headroomForSnapshot(snapshot, bucket) {
   if (!snapshot || snapshot.status !== 'ok') return null;
   const m = snapshot.metrics || {};
   if (snapshot.provider === 'cursor') {
+    if (bucket === 'other' || bucket === 'cursor') {
+      const value = m[bucket === 'other' ? 'otherModelsUsedPercent' : 'cursorModelsUsedPercent'];
+      const used = [value, m.weeklyUsedPercent].filter(Number.isFinite);
+      return Number.isFinite(value) ? Math.max(0, 100 - Math.max(...used)) : null;
+    }
     const used = [m.cursorModelsUsedPercent, m.otherModelsUsedPercent, m.weeklyUsedPercent].filter(Number.isFinite);
     return used.length ? Math.max(0, 100 - Math.max(...used)) : null;
   }
@@ -40,8 +45,9 @@ export function headroomForSnapshot(snapshot) {
 }
 
 export function chooseBudgetRoute(route, snapshots, threshold = 20) {
-  const primaryHeadroom = headroomForSnapshot(latestSnapshot(snapshots, route?.primaryProvider));
-  const backupHeadroom = route?.backupProvider ? headroomForSnapshot(latestSnapshot(snapshots, route.backupProvider)) : null;
+  const primaryHeadroom = headroomForSnapshot(latestSnapshot(snapshots, route?.primaryProvider), route?.primaryBucket);
+  const backupHeadroom = route?.backupProvider ? headroomForSnapshot(latestSnapshot(snapshots, route.backupProvider), route?.backupBucket) : null;
+  if (route?.preferHighestHeadroom && route?.backupModel && backupHeadroom !== null && (primaryHeadroom === null || backupHeadroom > primaryHeadroom)) return { selection: 'backup', primaryHeadroom, backupHeadroom, reason: 'backup_has_more_headroom' };
   if (primaryHeadroom === null) return { selection: 'primary', primaryHeadroom, backupHeadroom, reason: 'primary_budget_unknown' };
   if (primaryHeadroom > threshold) return { selection: 'primary', primaryHeadroom, backupHeadroom, reason: 'primary_has_headroom' };
   if (!route?.backupModel || !route?.backupProvider) return { selection: 'primary', primaryHeadroom, backupHeadroom, reason: 'no_backup' };

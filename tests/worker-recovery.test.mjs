@@ -11,7 +11,7 @@ const fixtureText = {
 };
 
 async function bootWorker(t, overrides = {}, { fetchImpl } = {}) {
-  const state = { syncing: true, syncStartedAt: new Date().toISOString(), lastSyncAt: new Date().toISOString(), ...overrides };
+  const state = { ollamaCloudEnabled: true, syncing: true, syncStartedAt: new Date().toISOString(), lastSyncAt: new Date().toISOString(), ...overrides };
   const tabs = new Map();
   let collections = 0;
   t.mock.method(globalThis, 'fetch', fetchImpl || (async () => ({ ok: true })));
@@ -88,4 +88,10 @@ test('an interruption during cooldown does not create a retry loop', async t => 
   const { state, collections } = await bootWorker(t, { lastRecoveryAt: new Date().toISOString() });
   assert.equal(state.syncing, false);
   assert.equal(collections, 0);
+});
+
+ test('Ollama Cloud defaults paused without opening its browser tab', async t => {
+  const { state, collections } = await bootWorker(t, { ollamaCloudEnabled: undefined });
+  assert.equal(collections, 3);
+  assert.equal(state.sourceStatus.ollama, undefined);
 });

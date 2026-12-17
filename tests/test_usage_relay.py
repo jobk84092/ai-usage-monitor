@@ -26,6 +26,34 @@ class FakeJsonResponse:
 
 
 class UsageRelayTest(unittest.TestCase):
+    def test_polling_settings_default_persist_validation_and_reenable(self):
+        import threading
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        with tempfile.TemporaryDirectory() as tmp:
+            handler = type('SettingsHandler', (relay.Handler,), {'data_dir': Path(tmp)})
+            server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            base = f'http://127.0.0.1:{server.server_port}/settings'
+            try:
+                with urllib.request.urlopen(base) as response:
+                    self.assertEqual(json.load(response), {'ollamaCloudEnabled': False})
+                for enabled in (True, False):
+                    request = urllib.request.Request(base, data=json.dumps({'ollamaCloudEnabled': enabled}).encode(), headers={'Content-Type': 'application/json'}, method='POST')
+                    with urllib.request.urlopen(request) as response:
+                        self.assertEqual(json.load(response)['ollamaCloudEnabled'], enabled)
+                    self.assertEqual(json.loads((Path(tmp) / relay.SETTINGS_NAME).read_text())['ollamaCloudEnabled'], enabled)
+                request = urllib.request.Request(base, data=b'{"ollamaCloudEnabled":"true"}', method='POST')
+                with self.assertRaises(urllib.error.HTTPError) as err:
+                    urllib.request.urlopen(request)
+                self.assertEqual(err.exception.code, 400)
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join()
+
+
     def test_hourly_export_uses_app_storage_and_never_copies_to_downloads(self):
         payload = {
             'schema': 'ai-usage-monitor/v1',
