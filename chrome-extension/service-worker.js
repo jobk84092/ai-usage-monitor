@@ -9,15 +9,15 @@ const browser = getExtensionApi();
 const SOURCES = [
   { id: 'cursor', url: 'https://cursor.com/dashboard/spending' },
   { id: 'chatgpt', url: 'https://chatgpt.com/settings/usage' },
-  { id: 'chatgpt2', url: 'https://chatgpt.com/settings/usage', directOnly: true },
+  { id: 'chatgpt2', url: 'https://chatgpt.com/settings/usage', directOnly: true, relayMessage: 'Local relay (127.0.0.1:8792) is needed to check the second ChatGPT account.' },
   {
     id: 'nous',
     url: 'https://portal.nousresearch.com/manage-subscription',
     pathPattern: /^\/(?:orgs\/[^/]+\/billing|billing|manage-subscription)/
   },
   { id: 'ollama', url: 'https://ollama.com/dashboard' },
-  { id: 'antigravity', url: 'https://antigravity.google/', directOnly: true },
-  { id: 'fikra', url: 'https://fikraapi.co.ke/account', directOnly: true }
+  { id: 'antigravity', url: 'https://antigravity.google/', directOnly: true, relayMessage: 'Local relay (127.0.0.1:8792) is needed to check Antigravity quotas.' },
+  { id: 'fikra', url: 'https://fikraapi.co.ke/account', directOnly: true, relayMessage: 'Local relay (127.0.0.1:8792) is needed to check Fikra API wallet and usage.' }
 ];
 const { local } = browser.storage;
 const now = () => new Date().toISOString();
@@ -50,7 +50,13 @@ async function hasRegularWindow() {
   }
 }
 
-async function collectSource(source, directResults, windowAvailable) {
+function isFreshPeerReading(snap, status, maxAgeMs = 2 * 60 * 60 * 1000) {
+  if (!snap?.capturedAt || status?.status !== 'ok') return false;
+  const ts = Date.parse(snap.capturedAt);
+  return Number.isFinite(ts) && Date.now() - ts <= maxAgeMs;
+}
+
+async function collectSource(source, directResults, directLatest, directStatus, windowAvailable) {
   const direct = directResults?.[source.id];
   if (direct?.status === 'ok' && direct.snapshot) {
     return {
@@ -60,6 +66,18 @@ async function collectSource(source, directResults, windowAvailable) {
       attemptedAt: direct.attemptedAt || now(),
       message: direct.message || '',
       snapshot: direct.snapshot
+    };
+  }
+  const peerSnap = directLatest?.[source.id];
+  const peerStatus = directStatus?.[source.id];
+  if (isFreshPeerReading(peerSnap, peerStatus)) {
+    return {
+      source: source.id,
+      status: 'ok',
+      via: peerStatus.via || peerSnap.via || 'direct_api',
+      attemptedAt: peerStatus.attemptedAt || peerSnap.capturedAt || now(),
+      message: peerStatus.message || '',
+      snapshot: peerSnap
     };
   }
   if (source.directOnly) {
@@ -77,7 +95,7 @@ async function collectSource(source, directResults, windowAvailable) {
       status: 'unavailable',
       via: 'direct_api',
       attemptedAt: now(),
-      message: 'Local relay (127.0.0.1:8792) is needed to check the second ChatGPT account.'
+      message: source.relayMessage || `Local relay (127.0.0.1:8792) is needed to check ${source.id}.`
     };
   }
   if (!windowAvailable) {
@@ -106,9 +124,13 @@ async function performSync(trigger) {
   const current = await local.get(['snapshots', 'sourceStatus', 'recentChecks', 'exportHost']);
   const direct = await collectFromLocalRelay({ force: trigger === 'manual', trigger });
   const directResults = direct?.results || {};
-  const needsBrowser = SOURCES.some(source => !source.directOnly && directResults[source.id]?.status !== 'ok');
+  const directLatest = direct?.latest || {};
+  const directStatus = direct?.sourceStatus || {};
+  const needsBrowser = SOURCES.some(
+    source => !source.directOnly && directResults[source.id]?.status !== 'ok' && !isFreshPeerReading(directLatest[source.id], directStatus[source.id])
+  );
   const windowAvailable = needsBrowser ? await hasRegularWindow() : false;
-  const results = await Promise.all(SOURCES.map(source => collectSource(source, directResults, windowAvailable)));
+  const results = await Promise.all(SOURCES.map(source => collectSource(source, directResults, directLatest, directStatus, windowAvailable)));
   const snapshots = Array.isArray(current.snapshots) ? current.snapshots.slice() : [];
   const sourceStatus = {};
   for (const result of results) {
@@ -197,7 +219,7 @@ async function hydrateFromRelay(data) {
   for (const [provider, status] of Object.entries(relay.sourceStatus || {})) {
     if (!status?.attemptedAt) continue;
     const prev = sourceStatus[provider];
-    if (!prev || String(status.attemptedAt) > String(prev.attemptedAt || '')) {
+    if (!prev || String(status.attemptedAt) > String(prev.attemptedAt || '') || (status.status === 'ok' && prev.status !== 'ok')) {
       sourceStatus[provider] = status;
       changed = true;
     }
@@ -224,8 +246,43 @@ async function catchUp(trigger) {
   if (!syncPromise && shouldCatchUp(trigger, state)) return runSync(trigger);
 }
 
-browser.runtime.onInstalled.addListener(() => { void catchUp('install').catch(() => {}); });
-browser.runtime.onStartup.addListener(() => { void catchUp('startup').catch(() => {}); });
+const DASHBOARD_RELAY_URL = 'http://127.0.0.1:8792/';
+const isRelayDashboardUrl = url => /^http:\/\/(?:127\.0\.0\.1|localhost):8792\/(?:dashboard(?:\.html)?)?(?:[?#].*)?$/i.test(String(url || ''));
+
+async function ensurePinnedDashboardInWindow(win) {
+  if (!win || win.incognito || win.type !== 'normal' || win.id === undefined) return;
+  const tabs = Array.isArray(win.tabs) ? win.tabs : await browser.tabs.query({ windowId: win.id }).catch(() => []);
+  const existing = tabs.find(tab => isRelayDashboardUrl(tab.url || tab.pendingUrl));
+  if (existing?.id !== undefined) {
+    if (!existing.pinned) await browser.tabs.update(existing.id, { pinned: true }).catch(() => {});
+    return;
+  }
+  await browser.tabs.create({ windowId: win.id, url: DASHBOARD_RELAY_URL, pinned: true, active: false }).catch(() => {});
+}
+
+async function ensurePinnedDashboardTabs() {
+  if (!browser.windows?.getAll) return;
+  const windows = await browser.windows.getAll({ populate: true, windowTypes: ['normal'] }).catch(() => []);
+  for (const win of windows) {
+    await ensurePinnedDashboardInWindow(win);
+  }
+}
+
+browser.runtime.onInstalled.addListener(() => {
+  void catchUp('install').catch(() => {});
+  void ensurePinnedDashboardTabs().catch(() => {});
+});
+browser.runtime.onStartup.addListener(() => {
+  void catchUp('startup').catch(() => {});
+  void ensurePinnedDashboardTabs().catch(() => {});
+});
+if (browser.windows?.onCreated) {
+  browser.windows.onCreated.addListener(win => {
+    if (win?.type === 'normal' && !win.incognito) {
+      setTimeout(() => { void ensurePinnedDashboardInWindow(win).catch(() => {}); }, 800);
+    }
+  });
+}
 browser.alarms.onAlarm.addListener(alarm => {
   if (alarm.name !== ALARM_NAME) return;
   void (async () => {

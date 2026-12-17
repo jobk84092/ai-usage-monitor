@@ -68,6 +68,48 @@ test('formats a tidy multi-provider Telegram digest', () => {
   assert.ok(text.indexOf('Nous Hermes') < text.indexOf('Ollama'));
 });
 
+test('reports Fikra wallet, rolling usage cost, and tokens as separate measures', () => {
+  const text = formatTelegramSummary({
+    latest: {
+      fikra: {
+        provider: 'fikra',
+        plan: 'Fikra API',
+        metrics: {
+          walletUsd: 12.34,
+          paidCreditUsd: 12.34,
+          freeRemainingUsd: 0,
+          usageWindowDays: 90,
+          usageStatus: 'ok',
+          usageRequests: 7,
+          usagePromptTokens: 1000,
+          usageCompletionTokens: 200,
+          usageCacheHitTokens: 50,
+          usageTotalTokens: 1200,
+          usageCostUsd: 0.000123,
+          lastUsageDate: '2026-01-02'
+        }
+      }
+    }
+  });
+  assert.match(text, /wallet \$12\.34/);
+  assert.match(text, /90d \$0\.000123/);
+  assert.match(text, /1,200 tokens/);
+  assert.match(text, /7 requests/);
+  assert.match(text, /last activity 2 Jan 2026/);
+  assert.match(text, /50 cache-hit \(separate\)/);
+
+  const partialText = formatTelegramSummary({
+    latest: {
+      fikra: {
+        provider: 'fikra',
+        metrics: { walletStatus: 'unavailable', usageStatus: 'ok', usageCostUsd: 0.000123 }
+      }
+    }
+  });
+  assert.match(partialText, /wallet unavailable/);
+  assert.match(partialText, /90d \$0\.000123/);
+});
+
 test('buildExportPayload keeps only the newest snapshot per provider', () => {
   const payload = buildExportPayload({
     snapshots: [

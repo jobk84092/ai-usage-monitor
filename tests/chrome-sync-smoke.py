@@ -9,6 +9,7 @@ import shutil
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,7 +26,7 @@ PAGES = {
     '/manage-subscription': 'Hermes Plus\nToday\n{value}% used\nThis week\n1% used\nThis month\n1% used\nTop-up credits\n$0.00',
     '/dashboard': 'Usage credits\n$10\nWeekly usage\n{value}% used',
 }
-fixture = {'value': 25, 'signed_in': True, 'paths': set(), 'relay_code': 200, 'chatgpt_blank_once': True, 'chatgpt_loads': 0}
+fixture = {'value': 25, 'signed_in': True, 'paths': set(), 'relay_code': 200, 'chatgpt_blank_once': True, 'chatgpt_loads': 0, 'direct_enabled': False}
 
 
 class FixtureServer(BaseHTTPRequestHandler):
@@ -59,6 +60,68 @@ class FixtureServer(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length', '0')))
+        if self.path == '/collect':
+            collected_at = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+            results = {}
+            latest = {}
+            source_status = {}
+            if fixture['direct_enabled']:
+                direct_metrics = {
+                    'antigravity': {
+                        'geminiFiveHourRemainingPercent': 77,
+                        'geminiWeeklyRemainingPercent': 88,
+                        'claudeFiveHourRemainingPercent': 66,
+                        'claudeWeeklyRemainingPercent': 55,
+                    },
+                    'fikra': {
+                        'walletUsd': 12.34,
+                        'paidCreditUsd': 12.34,
+                        'freeRemainingUsd': 0.0,
+                        'exhausted': False,
+                        'usageStatus': 'ok',
+                        'usageWindowDays': 90,
+                        'usageRequests': 7,
+                        'usagePromptTokens': 1000,
+                        'usageCompletionTokens': 200,
+                        'usageCacheHitTokens': 50,
+                        'usageTotalTokens': 1200,
+                        'usageCostUsd': 0.000123,
+                        'lastUsageDate': '2026-12-10',
+                    },
+                }
+                for provider, metrics in direct_metrics.items():
+                    snapshot = {
+                        'provider': provider,
+                        'status': 'ok',
+                        'plan': 'Fikra API' if provider == 'fikra' else 'Google AI Pro',
+                        'via': 'direct_api',
+                        'metrics': metrics,
+                        'resets': {},
+                        'capturedAt': collected_at,
+                    }
+                    results[provider] = {
+                        'source': provider,
+                        'status': 'ok',
+                        'via': 'direct_api',
+                        'attemptedAt': collected_at,
+                        'message': '',
+                        'snapshot': snapshot,
+                    }
+                    latest[provider] = snapshot
+                    source_status[provider] = {
+                        'status': 'ok',
+                        'via': 'direct_api',
+                        'attemptedAt': collected_at,
+                        'lastSuccessAt': collected_at,
+                        'message': '',
+                    }
+            return self.reply(json.dumps({
+                'ok': True,
+                'collectedAt': collected_at,
+                'results': results,
+                'latest': latest,
+                'sourceStatus': source_status,
+            }).encode(), 'application/json')
         self.reply(b'{}', 'application/json', fixture['relay_code'] if self.path == '/export' else 404)
 
     def log_message(self, format, *args):
@@ -110,6 +173,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), FixtureServer) as server, TemporaryDi
 
         initial = wait_for_state(lambda s: s.get('lastSyncAt') and not s.get('syncing'))
         assert len(initial['snapshots']) == 4, initial
+        assert 'Fikra API wallet and usage' in initial['sourceStatus']['fikra']['message'], initial
         assert fixture['paths'] == set(PAGES), fixture
         assert provider_tabs() == [], 'Initial check left provider tabs open'
         alarm = page.evaluate('name => chrome.alarms.get(name)', ALARM)
@@ -121,7 +185,7 @@ with ThreadingHTTPServer(('127.0.0.1', 0), FixtureServer) as server, TemporaryDi
 
         existing = context.new_page()
         existing.goto(origin + '/dashboard/spending')
-        fixture.update(value=47, signed_in=False, paths=set(), relay_code=503)
+        fixture.update(value=47, signed_in=False, paths=set(), relay_code=503, direct_enabled=True)
         page.evaluate('name => chrome.alarms.create(name, {delayInMinutes: 0.65, periodInMinutes: 60})', ALARM)
         page.close()  # Do not wake the worker via the dashboard during this test.
         deadline = time.monotonic() + 65
@@ -139,13 +203,19 @@ with ThreadingHTTPServer(('127.0.0.1', 0), FixtureServer) as server, TemporaryDi
         assert 'Local relay unavailable' in page.locator('#deliveryStatus').inner_text()
         print('Relay failure kept readings local and did not fall back to a browser download.', flush=True)
         assert updated['sourceStatus']['chatgpt']['status'] == 'auth_required', updated
-        assert len(updated['snapshots']) == 7, updated
-        assert updated['snapshots'][-3]['metrics']['cursorModelsUsedPercent'] == 47, updated
-        assert updated['recentChecks'][0]['readings'] == 3
+        assert updated['sourceStatus']['fikra']['status'] == 'ok', updated
+        assert len(updated['snapshots']) == 9, updated
+        cursor_latest = [s for s in updated['snapshots'] if s.get('provider') == 'cursor'][-1]
+        assert cursor_latest['metrics']['cursorModelsUsedPercent'] == 47, updated
+        assert updated['recentChecks'][0]['readings'] == 5
+        fikra_card = page.locator('.service').filter(has_text='Fikra API').first
+        fikra_text = fikra_card.inner_text().lower()
+        for expected in ('wallet balance', '$12.34', 'api cost · 90d', '$0.000123', '1,200', '1,000 input', '200 output', '50 cache-hit (separate)'):
+            assert expected.lower() in fikra_text, fikra_text
         assert provider_tabs() == [origin + '/dashboard/spending']
         assert '25% used' in existing.locator('pre').inner_text(), 'User tab was reloaded or navigated'
-        assert '3/4 fresh readings' in page.locator('#syncStatus').inner_text()
-        print('Native alarm ran with dashboard closed, read fresh data, kept the last ChatGPT reading, and left the user tab alone.', flush=True)
+        assert '5/7 fresh readings' in page.locator('#syncStatus').inner_text()
+        print('Native alarm ran with dashboard closed, Fikra usage rendered separately from wallet balance, and the existing user tab stayed untouched.', flush=True)
 
         with page.expect_download() as pending_download:
             page.locator('#exportButton').click()

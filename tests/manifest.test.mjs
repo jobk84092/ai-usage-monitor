@@ -4,6 +4,12 @@ import { readFileSync } from 'node:fs';
 
 const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 const firefoxManifest = JSON.parse(readFileSync(new URL('../manifest.firefox.json', import.meta.url), 'utf8'));
+const packageInfo = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+test('package and both browser manifests share the same release version', () => {
+  assert.equal(manifest.version, packageInfo.version);
+  assert.equal(firefoxManifest.version, packageInfo.version);
+});
 
 test('Chrome Manifest V3 uses a service worker without the MV2 scripts field', () => {
   assert.equal(manifest.background.service_worker, 'chrome-extension/service-worker.js');

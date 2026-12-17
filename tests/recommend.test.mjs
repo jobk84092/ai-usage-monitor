@@ -59,3 +59,15 @@ test('supports chatgpt2 headroom routing', () => {
   assert.equal(result.primaryHeadroom, 10);
   assert.equal(result.backupHeadroom, 60);
 });
+
+test('does not invent percentage headroom from a Fikra dollar balance', () => {
+  const route = { primaryProvider: 'fikra', backupProvider: 'ollama', backupModel: 'qwen3.8:cloud' };
+  const snapshots = [
+    snap('fikra', { walletUsd: 12.34, paidCreditUsd: 12.34, usageCostUsd: 0.000123, exhausted: false }),
+    snap('ollama', { weeklyUsedPercent: 80, sessionUsedPercent: 20 })
+  ];
+  const result = chooseBudgetRoute(route, snapshots);
+  assert.equal(result.selection, 'primary');
+  assert.equal(result.primaryHeadroom, null);
+  assert.equal(result.reason, 'primary_budget_unknown');
+});

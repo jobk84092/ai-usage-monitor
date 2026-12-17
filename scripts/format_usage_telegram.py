@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -17,8 +18,10 @@ LABELS = {
     "chatgpt2": "ChatGPT tools #2",
     "nous": "Nous Hermes",
     "ollama": "Ollama",
+    "antigravity": "Antigravity",
+    "fikra": "Fikra API",
 }
-PROVIDER_ORDER = ("cursor", "chatgpt", "chatgpt2", "nous", "ollama")
+PROVIDER_ORDER = ("cursor", "chatgpt", "chatgpt2", "nous", "ollama", "antigravity", "fikra")
 
 
 def _pct(value: Any) -> str | None:
@@ -32,13 +35,35 @@ def _pct(value: Any) -> str | None:
     return f"{text}%"
 
 
-def _money(value: Any) -> str | None:
+def _money(value: Any, decimals: int = 2) -> str | None:
     try:
         if value is None:
             return None
-        return f"${float(value):.2f}"
+        return f"${float(value):.{decimals}f}"
     except (TypeError, ValueError):
         return None
+
+
+def _count(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number < 0 or not number.is_integer():
+        return None
+    return f"{int(number):,}"
+
+
+def _usage_date(value: Any) -> str | None:
+    if not value:
+        return None
+    try:
+        day = datetime.strptime(str(value), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return f"{day.day} {day.strftime('%b %Y')}"
 
 
 def _stamp(iso: str | None) -> str | None:
@@ -106,6 +131,47 @@ def _ollama_line(snap: dict) -> str:
     return " · ".join(p for p in parts if p) or "no meters"
 
 
+def _antigravity_line(snap: dict) -> str:
+    m = snap.get("metrics") or {}
+    parts = [
+        f"Gemini 5h {_pct(m.get('geminiFiveHourRemainingPercent'))} left" if _pct(m.get("geminiFiveHourRemainingPercent")) else None,
+        f"Gemini week {_pct(m.get('geminiWeeklyRemainingPercent'))} left" if _pct(m.get("geminiWeeklyRemainingPercent")) else None,
+        f"Claude 5h {_pct(m.get('claudeFiveHourRemainingPercent'))} left" if _pct(m.get("claudeFiveHourRemainingPercent")) else None,
+        f"Claude week {_pct(m.get('claudeWeeklyRemainingPercent'))} left" if _pct(m.get("claudeWeeklyRemainingPercent")) else None,
+    ]
+    return " · ".join(p for p in parts if p) or "no meters"
+
+
+def _fikra_line(snap: dict) -> str:
+    m = snap.get("metrics") or {}
+    window_days = _count(m.get("usageWindowDays")) or "90"
+    has_usage = m.get("usageStatus") == "ok"
+    parts = [
+        "wallet unavailable" if m.get("walletStatus") and m.get("walletStatus") != "ok" else (f"wallet {_money(m.get('walletUsd'))}" if _money(m.get("walletUsd")) else None),
+        f"paid {_money(m.get('paidCreditUsd'))}" if _money(m.get("paidCreditUsd")) else None,
+    ]
+    if has_usage:
+        cost = _money(m.get("usageCostUsd"), decimals=6)
+        total = _count(m.get("usageTotalTokens"))
+        requests = _count(m.get("usageRequests"))
+        cache_hits = _count(m.get("usageCacheHitTokens"))
+        if cost:
+            parts.append(f"{window_days}d {cost}")
+        if total:
+            parts.append(f"{total} tokens")
+        if requests:
+            parts.append(f"{requests} requests")
+        if cache_hits:
+            parts.append(f"{cache_hits} cache-hit tokens (separate)")
+        last_activity = _usage_date(m.get("lastUsageDate"))
+        parts.append(f"last activity {last_activity}" if last_activity else "no activity in window")
+    else:
+        parts.append("usage unavailable" if m.get("usageStatus") else "usage not captured yet")
+    if m.get("exhausted"):
+        parts.append("exhausted")
+    return " · ".join(p for p in parts if p) or "no meters"
+
+
 def _line_for(provider: str, snap: dict) -> str:
     if provider == "cursor":
         return _cursor_line(snap)
@@ -115,6 +181,10 @@ def _line_for(provider: str, snap: dict) -> str:
         return _nous_line(snap)
     if provider == "ollama":
         return _ollama_line(snap)
+    if provider == "antigravity":
+        return _antigravity_line(snap)
+    if provider == "fikra":
+        return _fikra_line(snap)
     return "no meters"
 
 

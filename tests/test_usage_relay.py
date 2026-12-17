@@ -1,12 +1,28 @@
 import json
 import tempfile
 import unittest
+import urllib.error
+from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
 
 from scripts import direct_collectors as dc
 from scripts import format_usage_telegram as fmt
 from scripts import usage_telegram_relay as relay
+
+
+class FakeJsonResponse:
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode('utf-8')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return self.payload
 
 
 class UsageRelayTest(unittest.TestCase):
@@ -161,6 +177,252 @@ class UsageRelayTest(unittest.TestCase):
         self.assertIn('ChatGPT tools #2 · Retro · Team', msg)
         self.assertIn('Nous Hermes · Hermes Plus', msg)
         self.assertIn('today 35.8% used', msg)
+
+    def test_telegram_formatter_reports_fikra_usage_separately_from_wallet(self):
+        msg = fmt.format_telegram_summary({
+            'latest': {
+                'antigravity': {
+                    'provider': 'antigravity',
+                    'metrics': {'geminiFiveHourRemainingPercent': 77},
+                },
+                'fikra': {
+                    'provider': 'fikra',
+                    'metrics': {
+                        'walletUsd': 12.34,
+                        'paidCreditUsd': 12.34,
+                        'usageStatus': 'ok',
+                        'usageWindowDays': 90,
+                        'usageRequests': 7,
+                        'usagePromptTokens': 1000,
+                        'usageCompletionTokens': 200,
+                        'usageCacheHitTokens': 50,
+                        'usageTotalTokens': 1200,
+                        'usageCostUsd': 0.000123,
+                        'lastUsageDate': '2026-01-02',
+                    },
+                },
+            },
+        })
+        self.assertIn('Antigravity', msg)
+        self.assertIn('Gemini 5h 77% left', msg)
+        self.assertIn('Fikra API', msg)
+        self.assertIn('wallet $12.34', msg)
+        self.assertIn('90d $0.000123', msg)
+        self.assertIn('1,200 tokens', msg)
+        self.assertIn('7 requests', msg)
+        self.assertIn('50 cache-hit tokens (separate)', msg)
+        self.assertIn('last activity 2 Jan 2026', msg)
+
+        partial_msg = fmt.format_telegram_summary({
+            'latest': {
+                'fikra': {
+                    'provider': 'fikra',
+                    'metrics': {
+                        'walletStatus': 'unavailable',
+                        'usageStatus': 'ok',
+                        'usageCostUsd': 0.000123,
+                    },
+                },
+            },
+        })
+        self.assertIn('wallet unavailable', partial_msg)
+        self.assertIn('90d $0.000123', partial_msg)
+
+
+class FikraUsageCollectorTest(unittest.TestCase):
+    def _balance_response(self):
+        return FakeJsonResponse({
+            'paid_credit': 12.34,
+            'total': 12.34,
+            'free_allocation': {'remaining': 0.0},
+            'exhausted': False,
+        })
+
+    def test_collect_fikra_keeps_wallet_separate_from_90_day_usage(self):
+        usage = FakeJsonResponse({
+            'object': 'usage',
+            'days': 90,
+            'totals': {
+                'requests': 7,
+                'prompt_tokens': 1000,
+                'completion_tokens': 200,
+                'cache_hit_tokens': 50,
+                'cost_usd': 0.000123,
+            },
+            'daily': [
+                {'date': '2026-01-01', 'requests': 5, 'prompt_tokens': 600, 'completion_tokens': 100, 'cache_hit_tokens': 30, 'cost_usd': 0.000080},
+                {'date': '2026-01-02', 'requests': 2, 'prompt_tokens': 400, 'completion_tokens': 100, 'cache_hit_tokens': 20, 'cost_usd': 0.000043},
+            ],
+        })
+        with (
+            patch.object(dc, '_load_env_key', return_value='fk_live_synthetic_test_key'),
+            patch.object(dc.urllib.request, 'urlopen', side_effect=[self._balance_response(), usage]) as urlopen,
+        ):
+            result = dc.collect_fikra()
+
+        if result is None:
+            self.fail('Fikra collector returned no result for a synthetic key')
+        self.assertEqual(result['status'], 'ok')
+        metrics = result['snapshot']['metrics']
+        self.assertEqual(metrics['walletUsd'], 12.34)
+        self.assertEqual(metrics['paidCreditUsd'], 12.34)
+        self.assertEqual(metrics['usageStatus'], 'ok')
+        self.assertEqual(metrics['usageWindowDays'], 90)
+        self.assertEqual(metrics['usageRequests'], 7)
+        self.assertEqual(metrics['usagePromptTokens'], 1000)
+        self.assertEqual(metrics['usageCompletionTokens'], 200)
+        self.assertEqual(metrics['usageCacheHitTokens'], 50)
+        self.assertEqual(metrics['usageTotalTokens'], 1200)
+        self.assertEqual(metrics['usageCostUsd'], 0.000123)
+        self.assertEqual(metrics['lastUsageDate'], '2026-01-02')
+        self.assertEqual(
+            [call.args[0].full_url for call in urlopen.call_args_list],
+            ['https://api.fikraapi.co.ke/v1/balance', 'https://api.fikraapi.co.ke/v1/usage?days=90'],
+        )
+
+    def test_usage_report_failure_does_not_discard_a_good_wallet_reading(self):
+        error = urllib.error.HTTPError(
+            'https://api.fikraapi.co.ke/v1/usage?days=90', 503, 'Unavailable', Message(), None
+        )
+        with (
+            patch.object(dc, '_load_env_key', return_value='fk_live_synthetic_test_key'),
+            patch.object(dc.urllib.request, 'urlopen', side_effect=[self._balance_response(), error]),
+        ):
+            result = dc.collect_fikra()
+
+        if result is None:
+            self.fail('Fikra collector returned no result for a synthetic key')
+        self.assertEqual(result['status'], 'ok')
+        metrics = result['snapshot']['metrics']
+        self.assertEqual(metrics['walletUsd'], 12.34)
+        self.assertEqual(metrics['usageStatus'], 'unavailable')
+        self.assertEqual(metrics['usageMessage'], 'Usage report returned HTTP 503.')
+
+    def test_usage_totals_survive_a_wallet_endpoint_failure(self):
+        wallet_error = urllib.error.HTTPError(
+            'https://api.fikraapi.co.ke/v1/balance', 503, 'Unavailable', Message(), None
+        )
+        usage = FakeJsonResponse({
+            'days': 90,
+            'totals': {
+                'requests': 7,
+                'prompt_tokens': 1000,
+                'completion_tokens': 200,
+                'cache_hit_tokens': 50,
+                'cost_usd': 0.000123,
+            },
+            'daily': [{'date': '2026-01-02'}],
+        })
+        with (
+            patch.object(dc, '_load_env_key', return_value='fk_live_synthetic_test_key'),
+            patch.object(dc.urllib.request, 'urlopen', side_effect=[wallet_error, usage]),
+        ):
+            result = dc.collect_fikra()
+
+        if result is None:
+            self.fail('Fikra collector returned no result for a synthetic key')
+        self.assertEqual(result['status'], 'ok')
+        metrics = result['snapshot']['metrics']
+        self.assertIsNone(metrics['walletUsd'])
+        self.assertEqual(metrics['walletStatus'], 'unavailable')
+        self.assertIn('HTTP 503', metrics['walletMessage'])
+        self.assertEqual(metrics['usageStatus'], 'ok')
+        self.assertEqual(metrics['usageTotalTokens'], 1200)
+
+
+class PersistentAuthAndMergeTest(unittest.TestCase):
+    def _make_jwt(self, payload: dict) -> str:
+        import base64
+        header = base64.urlsafe_b64encode(json.dumps({'alg': 'RS256'}).encode()).decode().rstrip('=')
+        body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip('=')
+        return f'{header}.{body}.sig'
+
+    def test_codex_oauth_auto_refreshes_expired_token_and_persists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            auth_path = Path(tmp) / 'auth.json'
+            old_jwt = self._make_jwt({'exp': 1000, 'client_id': 'app_test', 'email': 'work@example.com'})
+            new_jwt = self._make_jwt({'exp': 9999999999, 'client_id': 'app_test', 'email': 'work@example.com'})
+            auth_path.write_text(json.dumps({
+                'tokens': {
+                    'access_token': old_jwt,
+                    'refresh_token': 'rt_old',
+                    'account_id': 'acct_1',
+                },
+            }), encoding='utf-8')
+
+            creds = dc._discover_codex_credentials(cliproxy_dir=Path(tmp) / 'none', codex_auth_path=auth_path)
+            self.assertEqual(len(creds), 1)
+            self.assertTrue(dc._token_needs_refresh(creds[0]))
+
+            refresh_resp = FakeJsonResponse({
+                'access_token': new_jwt,
+                'refresh_token': 'rt_new',
+            })
+            usage_resp = FakeJsonResponse({
+                'plan_type': 'team',
+                'rate_limit': {
+                    'primary_window': {'used_percent': 10, 'reset_after_seconds': 3600},
+                    'secondary_window': {'used_percent': 25, 'reset_after_seconds': 86400},
+                },
+            })
+            with patch.object(dc.urllib.request, 'urlopen', side_effect=[refresh_resp, usage_resp]) as urlopen:
+                result = dc._fetch_chatgpt_slot('chatgpt2', creds[0], 'Retro')
+
+            self.assertEqual(result['status'], 'ok')
+            self.assertEqual(result['snapshot']['metrics']['fiveHourRemainingPercent'], 90.0)
+            self.assertEqual(result['snapshot']['metrics']['weeklyRemainingPercent'], 75.0)
+            self.assertEqual(urlopen.call_args_list[0].args[0].full_url, dc.OPENAI_OAUTH_TOKEN_URL)
+            saved = json.loads(auth_path.read_text(encoding='utf-8'))
+            self.assertEqual(saved['tokens']['access_token'], new_jwt)
+            self.assertEqual(saved['tokens']['refresh_token'], 'rt_new')
+
+    def test_cursor_macos_encrypted_safe_storage_blob_does_not_emit_false_401(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'state.vscdb'
+            conn = sqlite3.connect(str(db))
+            conn.execute('CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)')
+            conn.execute('INSERT INTO ItemTable VALUES (?, ?)', ('cursorAuth/accessToken', 'cursor-safe-encrypted-blob'))
+            conn.commit()
+            conn.close()
+            with patch.object(dc, '_find_cursor_state_db', return_value=db):
+                self.assertIsNone(dc.collect_cursor())
+
+    def test_cross_host_merge_protects_fresh_ok_readings_from_peer_failures(self):
+        mac_payload = {
+            'host': 'mac',
+            'lastSyncAt': '2026-12-17T11:30:00Z',
+            'latest': {
+                'antigravity': {'provider': 'antigravity', 'capturedAt': '2026-12-17T11:30:00Z', 'status': 'ok', 'metrics': {'geminiFiveHourRemainingPercent': 95}},
+            },
+            'sourceStatus': {
+                'antigravity': {'status': 'ok', 'attemptedAt': '2026-12-17T11:30:00Z', 'lastSuccessAt': '2026-12-17T11:30:00Z', 'host': 'mac'},
+            },
+        }
+        hp_payload = {
+            'host': 'hp',
+            'lastSyncAt': '2026-12-17T11:35:00Z',
+            'latest': {
+                'cursor': {'provider': 'cursor', 'capturedAt': '2026-12-17T11:35:00Z', 'status': 'ok', 'metrics': {'cursorModelsUsedPercent': 80}},
+            },
+            'sourceStatus': {
+                'cursor': {'status': 'ok', 'attemptedAt': '2026-12-17T11:35:00Z', 'lastSuccessAt': '2026-12-17T11:35:00Z', 'host': 'hp'},
+                'antigravity': {'status': 'unavailable', 'attemptedAt': '2026-12-17T11:35:00Z', 'message': 'Local relay needed', 'host': 'hp'},
+            },
+        }
+        merged = relay._merge_payloads(mac_payload, hp_payload)
+        self.assertEqual(merged['sourceStatus']['antigravity']['status'], 'ok')
+        self.assertEqual(merged['sourceStatus']['antigravity']['host'], 'mac')
+        self.assertEqual(merged['sourceStatus']['cursor']['status'], 'ok')
+        self.assertEqual(merged['sourceStatus']['cursor']['host'], 'hp')
+        self.assertIn('mac', merged['hosts'])
+        self.assertIn('hp', merged['hosts'])
+
+    def test_static_whitelist_exposes_standalone_dashboard(self):
+        for route in ('/', '/dashboard', '/dashboard.js', '/src/recommend.mjs'):
+            self.assertIn(route, relay.STATIC_WHITELIST)
+            path, _ctype = relay.STATIC_WHITELIST[route]
+            self.assertTrue(path.is_file(), f'Missing static asset for {route}: {path}')
 
 
 if __name__ == '__main__':

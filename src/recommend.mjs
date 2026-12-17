@@ -33,9 +33,8 @@ export function headroomForSnapshot(snapshot) {
     return remaining.length ? Math.max(0, Math.min(...remaining)) : null;
   }
   if (snapshot.provider === 'fikra') {
-    if (m.exhausted === true) return 0;
-    if (Number.isFinite(m.walletUsd)) return Math.max(0, Math.min(100, Number(m.walletUsd) * 10));
-    return null;
+    // A prepaid balance is an amount of money, not a percentage quota.
+    return m.exhausted === true ? 0 : null;
   }
   return null;
 }

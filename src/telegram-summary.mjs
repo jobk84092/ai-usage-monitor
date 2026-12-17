@@ -16,9 +16,23 @@ function fmtPct(value) {
   return `${Number(value).toFixed(Number(value) % 1 ? 1 : 0)}%`;
 }
 
-function fmtMoney(value) {
+function fmtMoney(value, decimals = 2) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
-  return `$${Number(value).toFixed(2)}`;
+  return `$${Number(value).toFixed(decimals)}`;
+}
+
+function fmtNum(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return null;
+  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Number(value));
+}
+
+function usageDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!match) return null;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'
+  }).format(date);
 }
 
 function stamp(iso) {
@@ -96,9 +110,17 @@ function antigravityLine(snap) {
 
 function fikraLine(snap) {
   const m = snap?.metrics || {};
+  const windowDays = Number.isInteger(Number(m.usageWindowDays)) && Number(m.usageWindowDays) > 0 ? Number(m.usageWindowDays) : 90;
+  const hasUsage = m.usageStatus === 'ok';
   const parts = [
-    fmtMoney(m.walletUsd) && `wallet ${fmtMoney(m.walletUsd)}`,
+    m.walletStatus && m.walletStatus !== 'ok' ? 'wallet unavailable' : (fmtMoney(m.walletUsd) && `wallet ${fmtMoney(m.walletUsd)}`),
     fmtMoney(m.paidCreditUsd) && `paid ${fmtMoney(m.paidCreditUsd)}`,
+    hasUsage && fmtMoney(m.usageCostUsd, 6) && `${windowDays}d ${fmtMoney(m.usageCostUsd, 6)}`,
+    hasUsage && fmtNum(m.usageTotalTokens) && `${fmtNum(m.usageTotalTokens)} tokens`,
+    hasUsage && fmtNum(m.usageRequests) && `${fmtNum(m.usageRequests)} requests`,
+    hasUsage && fmtNum(m.usageCacheHitTokens) && `${fmtNum(m.usageCacheHitTokens)} cache-hit (separate)`,
+    hasUsage && (m.lastUsageDate ? `last activity ${usageDate(m.lastUsageDate) || m.lastUsageDate}` : 'no activity in window'),
+    !hasUsage ? (m.usageStatus ? 'usage unavailable' : 'usage not captured yet') : null,
     m.exhausted ? 'exhausted' : null
   ].filter(Boolean);
   return parts.join(' · ') || 'no meters';
